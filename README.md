@@ -14,7 +14,7 @@ Este repositório contém a infraestrutura experimental, os scripts de execuçã
 O objetivo do trabalho é investigar o impacto da utilização de diferentes mecanismos de consenso sobre o desempenho de uma blockchain permissionada, considerando três métricas principais:
 
 - **Vazão (throughput):** quantidade de transações processadas por segundo (TPS).
-- **Latência:** tempo decorrido entre a submissão de uma transação e sua confirmação.
+- **Latência:** para operações de escrita e mistas (`CreateAsset`, `TransferAsset`), o tempo entre a submissão e a confirmação da transação; para `ReadAsset`, o tempo até a resposta da consulta no cliente (`readOnly`), sem commit em bloco.
 - **Consumo de recursos computacionais:** utilização de CPU e memória RAM pelos nós da rede.
 
 A pesquisa compara os protocolos em condições normais de operação, submetendo as redes a diferentes cargas de trabalho. O estudo busca identificar os pontos de saturação da infraestrutura e caracterizar o custo computacional associado a cada mecanismo de consenso.
@@ -28,7 +28,7 @@ Foram configuradas duas redes Hyperledger Fabric com topologias equivalentes, di
 - **Raft:** protocolo com tolerância a falhas de parada (CFT — *Crash Fault Tolerance*).
 - **SmartBFT:** protocolo com tolerância a falhas bizantinas (BFT — *Byzantine Fault Tolerance*).
 
-Ambas as redes utilizam quatro nós ordenadores (*orderers*) e dois nós pares (*peers*), mantendo a topologia constante para permitir uma comparação controlada entre os protocolos.
+Ambas as redes utilizam quatro nós ordenadores (*orderers*) e dois nós pares (*peers*), mantendo a topologia constante para permitir uma comparação controlada entre os protocolos. O *chaincode* utilizado é o `basic` (asset-transfer-basic em Go), no canal `mychannel`, com *state database* LevelDB.
 
 ### Cargas de trabalho
 
@@ -42,7 +42,9 @@ Os experimentos utilizam três operações de *chaincode*:
 
 Os maiores patamares foram definidos para identificar a saturação da infraestrutura. Para as operações de escrita e transferência, foi utilizado o alvo de 300 TPS. Para a operação de leitura, a carga foi elevada até 700 TPS, devido à maior capacidade de processamento observada nesse cenário.
 
-Antes dos testes de leitura e transferência, o livro-razão é inicializado com 1.000 ativos.
+Parâmetros de carga do Caliper (matriz principal): **2 workers**, envio em taxa fixa (*fixed-rate*), `txNumber ≈ TPS × 300` (cerca de **300 s** por patamar). Entre operações, a rede é reiniciada (`rede.sh down` + *up*). Antes dos testes de leitura e transferência, o livro-razão é inicializado com 1.000 ativos.
+
+> Scripts e YAMLs de exploração (`caliper-benchmark-saturacao.sh`, `myBenchmark*.yaml`) **não** correspondem à matriz das 10 rodadas descrita abaixo.
 
 ### Repetições e análise estatística
 
@@ -53,6 +55,8 @@ Foram realizadas **260 execuções experimentais**, distribuídas igualmente ent
 - 10 repetições para cada patamar de carga de cada operação.
 
 Os relatórios gerados pelo Hyperledger Caliper são utilizados na análise comparativa. Os resultados são avaliados por meio de estatística descritiva, considerando média, desvio padrão, variância e intervalo de confiança de 95%.
+
+Os artefatos em `caliper-relatorios/` e `graficos_python/` (incluindo `estatisticas.txt`) permitem reanalisar os resultados **sem** reexecutar os benchmarks.
 
 ### Ferramentas utilizadas
 
@@ -68,14 +72,16 @@ Os relatórios gerados pelo Hyperledger Caliper são utilizados na análise comp
 
 O monitoramento complementa os resultados do benchmark, permitindo relacionar o comportamento das transações ao consumo de recursos computacionais.
 
-| Ferramenta | Finalidade |
-|---|---|
-| cAdvisor | Coletar métricas de CPU e memória RAM dos contêineres. |
-| Prometheus | Armazenar e disponibilizar as métricas coletadas. |
-| Grafana | Visualizar o comportamento dos nós durante os experimentos. |
-| Scripts Python | Processar os dados e gerar gráficos comparativos. |
+| Ferramenta | Finalidade | Porta típica |
+|---|---|---|
+| cAdvisor | Coletar métricas de CPU e memória RAM dos contêineres. | `8080` |
+| Prometheus | Armazenar e disponibilizar as métricas coletadas. | `9090` |
+| Grafana | Visualizar o comportamento dos nós durante os experimentos. | `3000` |
+| Scripts Python | Processar os dados e gerar gráficos comparativos. | — |
 
 As métricas de utilização de CPU e memória RAM são coletadas durante os testes para investigar as diferenças de custo computacional entre Raft e SmartBFT.
+
+> O script `start-monitoring.sh` inicia **cAdvisor e Prometheus**. O Grafana **13.0.2** foi utilizado nos experimentos, mas **não** é iniciado por esse script (é preciso subir o Grafana separadamente). A configuração de *scrape* do Prometheus cobre o orderer principal e os peers; **não** inclui `orderer2`–`orderer4`.
 
 ## 📈 Principais Resultados
 
@@ -95,7 +101,12 @@ A análise também identificou diferenças no consumo de recursos: o SmartBFT ap
 
 Esses resultados evidenciam um *trade-off* entre os mecanismos de consenso, considerando o desempenho observado e as propriedades de tolerância a falhas oferecidas por cada protocolo.
 
-**Limitação importante:** os experimentos foram conduzidos em condições normais de operação. Não foram realizados testes com injeção de nós maliciosos ou interrupções deliberadas de nós; portanto, os resultados não constituem uma avaliação experimental direta da resiliência a falhas bizantinas.
+**Limitações importantes:**
+
+- Os experimentos foram conduzidos em condições normais de operação. Não foram realizados testes com injeção de nós maliciosos ou interrupções deliberadas de nós; portanto, os resultados não constituem uma avaliação experimental direta da resiliência a falhas bizantinas.
+- Os relatórios do Caliper 0.6.0 apresentam latências Avg/Min/Max com **duas casas decimais** (resolução de **0,01 s**). As estatísticas foram calculadas sobre esses valores já arredondados — cautela especial na interpretação da latência de `ReadAsset`.
+- Ambiente em **máquina única** (contenção de recursos); **10 repetições** por patamar; percentuais de CPU podem **exceder 100%** no host com 12 núcleos lógicos.
+- Diferença menor de configuração do cliente Caliper: o YAML de rede do Raft inclui Org2; o do SmartBFT, apenas Org1 (impacto de carga considerado baixo).
 
 ## 📂 Estrutura do Projeto
 
@@ -111,7 +122,7 @@ TCC---Blockchain/
 ├── caliper-relatorios/        # Relatórios e resultados dos experimentos
 ├── fabric-monitoring/         # Configurações do monitoramento
 ├── graficos_python/           # Scripts de análise e geração de gráficos
-├── install-fabric.sh          # Script de instalação, se aplicável à versão
+├── install-fabric.sh          # Script de instalação (padrão 2.5.15 — use 3.0.0)
 └── README.md                  # Documentação do projeto
 ```
 
@@ -138,13 +149,19 @@ Para reproduzir os experimentos, também é necessário instalar as dependência
 
 ## 🚀 Como Executar
 
-As instruções a seguir apresentam o fluxo geral para preparar o ambiente e executar os experimentos. Os comandos pressupõem que os scripts mencionados estejam presentes no repositório e que suas dependências tenham sido configuradas.
+As instruções a seguir apresentam o fluxo geral para preparar o ambiente e executar os experimentos. Os scripts citados (`rede.sh`, `caliper-benchmark.sh`, `start-monitoring.sh` etc.) estão em `bash-scripts/` e `fabric-monitoring/`; confirme as dependências antes de executar.
 
 ### 1. Clonar o repositório
 
 ```bash
 git clone https://github.com/yVinicin/TCC---Blockchain.git
 cd TCC---Blockchain
+```
+
+Os scripts do projeto esperam o caminho `~/TCC` (nos experimentos: `/home/vinicin/TCC`). A partir do clone `TCC---Blockchain`, crie um *symlink*, por exemplo:
+
+```bash
+ln -s "$(pwd)" ~/TCC
 ```
 
 ### 2. Preparar as redes Hyperledger Fabric
@@ -157,11 +174,11 @@ cd Raft/raft_network
 
 Siga as instruções de instalação compatíveis com o Fabric 3.0.0 e com os arquivos de configuração existentes nessa pasta. Repita o procedimento para `SmartBFT/smartbft_network`.
 
-> **Importante:** o script oficial de instalação pode baixar a versão corrente do Fabric se não houver uma versão explicitamente fixada. Para reproduzir os experimentos da monografia, confirme que os binários e as imagens utilizados correspondem ao Fabric 3.0.0.
+> **Importante:** o `install-fabric.sh` na raiz usa por padrão a versão **2.5.15**. Para reproduzir a monografia, instale explicitamente o Fabric **3.0.0**. Os arquivos Compose usam a tag `:latest`; para reprodução fiel, recomenda-se piná-la (tag/digest `3.0.0`).
 
 ### 3. Instalar as dependências do Hyperledger Caliper
 
-Se os diretórios de benchmark possuírem seus próprios arquivos `package.json`, instale as dependências em cada um deles:
+Instale as dependências em cada *workspace* de benchmark:
 
 ```bash
 cd Raft/caliper-workspace
@@ -193,7 +210,7 @@ pip install pandas numpy matplotlib scipy beautifulsoup4
 
 ### 5. Iniciar a rede
 
-Se o script de gerenciamento estiver disponível na versão atual do repositório, selecione o protocolo desejado:
+Selecione o protocolo desejado:
 
 ```bash
 ./bash-scripts/rede.sh raft
@@ -211,27 +228,31 @@ Para encerrar a rede:
 ./bash-scripts/rede.sh down
 ```
 
-Verifique o conteúdo do script `rede.sh` para confirmar quais etapas de criação do canal, configuração da rede e instalação do *chaincode* são automatizadas.
+O script `rede.sh` automatiza etapas de criação do canal, configuração da rede e instalação do *chaincode* `basic`. Consulte o script para o detalhamento das etapas.
 
 ### 6. Iniciar o monitoramento
 
-Prepare o Prometheus e inicie os serviços de monitoramento conforme as configurações disponíveis no diretório `fabric-monitoring/`.
-
-Se o projeto possuir o script correspondente:
+Prepare o Prometheus e inicie cAdvisor + Prometheus:
 
 ```bash
 ./fabric-monitoring/install-prometheus.sh
 ./bash-scripts/start-monitoring.sh
 ```
 
-Quando os serviços estiverem disponíveis, acesse o Grafana pelo endereço e pela porta definidos na configuração local. Configure o datasource do Prometheus e os dashboards necessários.
+Portas: cAdvisor `http://localhost:8080`, Prometheus `http://localhost:9090`. O Grafana (`http://localhost:3000`, versão 13.0.2 nos experimentos) deve ser iniciado à parte; configure o *datasource* do Prometheus e os dashboards necessários.
 
 ### 7. Executar os benchmarks
 
-Se o script de automação estiver presente:
+Execute a matriz principal informando o protocolo:
 
 ```bash
-./bash-scripts/caliper-benchmark.sh
+./bash-scripts/caliper-benchmark.sh raft
+```
+
+ou:
+
+```bash
+./bash-scripts/caliper-benchmark.sh smartbft
 ```
 
 Antes da execução, confirme os patamares de carga, o número de repetições, os parâmetros de inicialização e os diretórios de saída. Para reproduzir a metodologia da monografia, mantenha as mesmas condições experimentais para os dois protocolos.
@@ -252,9 +273,11 @@ python3 graficos_python/throughput.py
 python3 graficos_python/recursos.py
 python3 graficos_python/eficiencia.py
 python3 graficos_python/metricas_estatisticas.py
+python3 graficos_python/saturacao_throughput.py
+python3 graficos_python/saturacao_latencia.py
 ```
 
-Os nomes dos arquivos acima devem ser conferidos na versão atual do repositório. Os scripts processam os resultados experimentais para apoiar a análise de vazão, latência, consumo de recursos e métricas estatísticas.
+Os scripts processam os resultados experimentais (já presentes em `caliper-relatorios/` / `graficos_python/`) para apoiar a análise de vazão, latência, consumo de recursos, saturação e métricas estatísticas.
 
 ## 🎓 Trabalho Acadêmico
 
