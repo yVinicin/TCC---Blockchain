@@ -1,10 +1,13 @@
 #!/bin/bash
 set -e
 
-RAFT_DIR=~/TCC/Raft/caliper-workspace/
-SMARTBFT_DIR=~/TCC/SmartBFT/caliper-workspace/
-CALIPER_REPORT=~/TCC/caliper-relatorios/
-REDE_SCRIPT=~/TCC/bash-scripts/rede.sh
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+
+RAFT_DIR="$REPO_ROOT/Raft/caliper-workspace/"
+SMARTBFT_DIR="$REPO_ROOT/SmartBFT/caliper-workspace/"
+CALIPER_REPORT="$REPO_ROOT/caliper-relatorios/"
+REDE_SCRIPT="$SCRIPT_DIR/rede.sh"
 TOTAL_ROUNDS=1
 
 run_benchmark() {

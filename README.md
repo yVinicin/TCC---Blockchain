@@ -79,9 +79,9 @@ O monitoramento complementa os resultados do benchmark, permitindo relacionar o 
 | Grafana | Visualizar o comportamento dos nós durante os experimentos. | `3000` |
 | Scripts Python | Processar os dados e gerar gráficos comparativos. | — |
 
-As métricas de utilização de CPU e memória RAM são coletadas durante os testes para investigar as diferenças de custo computacional entre Raft e SmartBFT.
+As métricas de utilização de CPU e memória RAM são coletadas durante os testes para investigar as diferenças de custo computacional entre Raft e SmartBFT. Os CSVs em `caliper-relatorios/` já contêm as séries usadas na monografia; o Grafana é auxiliar para visualização ao vivo.
 
-> O script `start-monitoring.sh` inicia **cAdvisor e Prometheus**. O Grafana **13.0.2** foi utilizado nos experimentos, mas **não** é iniciado por esse script (é preciso subir o Grafana separadamente). A configuração de *scrape* do Prometheus cobre o orderer principal e os peers; **não** inclui `orderer2`–`orderer4`.
+> O script `start-monitoring.sh` inicia **apenas cAdvisor e Prometheus** (imagens pinadas `v0.57.0` e `v2.53.0`). O Grafana **13.0.2** dos experimentos deve ser iniciado **separadamente**. O Prometheus precisa estar na rede Docker `fabric_test` (criada pela test-network) para alcançar orderers/peers; a rede `monitoring` é usada para Grafana ↔ Prometheus/cAdvisor. O *scrape* cobre o orderer principal e os peers; **não** inclui `orderer2`–`orderer4` (CPU/RAM desses nós vêm do cAdvisor).
 
 ## 📈 Principais Resultados
 
@@ -145,129 +145,185 @@ Os experimentos descritos na monografia foram realizados no seguinte ambiente:
 | Grafana | 13.0.2 |
 | cAdvisor | 0.57.0 |
 
-Para reproduzir os experimentos, também é necessário instalar as dependências específicas dos scripts de benchmark, do *chaincode* e dos programas de análise. Consulte as configurações presentes nos diretórios correspondentes antes de instalar versões adicionais de ferramentas.
+Para reproduzir os experimentos, instale as dependências listadas no passo **0** de *Como Executar* (Docker, Go 1.23.x, Node.js, Python 3) e pin o Fabric **3.0.0** — não use o default 2.5.15 do `install-fabric.sh`. A reanálise dos resultados publicados não exige subir a rede.
 
 ## 🚀 Como Executar
 
-As instruções a seguir apresentam o fluxo geral para preparar o ambiente e executar os experimentos. Os scripts citados (`rede.sh`, `caliper-benchmark.sh`, `start-monitoring.sh` etc.) estão em `bash-scripts/` e `fabric-monitoring/`; confirme as dependências antes de executar.
+Há dois caminhos distintos:
 
-### 1. Clonar o repositório
+| Objetivo | O que fazer |
+|---|---|
+| **(A) Reanalisar** os resultados da monografia | Usar os artefatos já em `caliper-relatorios/` e `graficos_python/` (passo 9). **Não** exige rede Fabric nem Caliper. |
+| **(B) Reexecutar** a matriz experimental | Seguir os passos 0–8 na ordem. Números absolutos de TPS/latência **não** são bit-idênticos em outro hardware; o esperado é reproduzir o método e a tendência. |
+
+Os scripts (`rede.sh`, `caliper-benchmark.sh`, `start-monitoring.sh` etc.) estão em `bash-scripts/` e `fabric-monitoring/` e são **Bash** (Linux ou WSL). No Windows nativo, use WSL2/Linux; paths e Docker Desktop precisam estar alinhados ao ambiente Linux.
+
+### 0. Pré-requisitos
+
+- **Docker** (nos experimentos: 28.0.0) com permissão para criar redes e volumes.
+- **Go 1.23.x** (o *chaincode* declara `go 1.23.0` em `go.mod`).
+- **Node.js** compatível com Caliper 0.6.0 (LTS recente costuma bastar; confirme com `npm install` nos workspaces).
+- **Python 3** + `venv` (análise/gráficos).
+- **curl**, utilitários de shell e espaço em disco para imagens Fabric + matriz longa (~horas por protocolo no hardware da monografia).
+
+### 1. Clonar o repositório e alinhar o layout (`~/TCC`)
 
 ```bash
 git clone https://github.com/yVinicin/TCC---Blockchain.git
 cd TCC---Blockchain
 ```
 
-Os scripts do projeto esperam o caminho `~/TCC` (nos experimentos: `/home/vinicin/TCC`). A partir do clone `TCC---Blockchain`, crie um *symlink*, por exemplo:
+Os scripts em `bash-scripts/` resolvem o root do repositório a partir da própria localização (`SCRIPT_DIR` → `REPO_ROOT`). Opcionalmente, exporte `REPO_ROOT=/caminho/do/clone` para sobrescrever.
+
+Os exemplos manuais abaixo usam `~/TCC/...` por conveniência. Se preferir esse layout:
 
 ```bash
-ln -s "$(pwd)" ~/TCC
+ln -sfn "$(pwd)" ~/TCC
+# confira:
+ls -la ~/TCC
 ```
 
-### 2. Preparar as redes Hyperledger Fabric
+> Em Windows + WSL, o symlink deve existir **dentro** do WSL (`~/TCC` no home Linux), apontando para o clone acessível pelo shell Bash.
 
-Prepare os binários, as imagens Docker e as configurações exigidas pela versão do Fabric utilizada no projeto.
+### 2. Instalar binários e imagens do Fabric **3.0.0**
+
+O `install-fabric.sh` na raiz **defaulta para 2.5.15**. Para a monografia, force **3.0.0**:
 
 ```bash
-cd Raft/raft_network
+./install-fabric.sh -f 3.0.0 docker binary
+# ou, se preferir o bootstrap oficial Hyperledger com a mesma versão:
+# curl -sSL https://raw.githubusercontent.com/hyperledger/fabric/main/scripts/install-fabric.sh | bash -s -- -f 3.0.0 docker binary
 ```
 
-Siga as instruções de instalação compatíveis com o Fabric 3.0.0 e com os arquivos de configuração existentes nessa pasta. Repita o procedimento para `SmartBFT/smartbft_network`.
-
-> **Importante:** o `install-fabric.sh` na raiz usa por padrão a versão **2.5.15**. Para reproduzir a monografia, instale explicitamente o Fabric **3.0.0**. Os arquivos Compose usam a tag `:latest`; para reprodução fiel, recomenda-se piná-la (tag/digest `3.0.0`).
-
-### 3. Instalar as dependências do Hyperledger Caliper
-
-Instale as dependências em cada *workspace* de benchmark:
+Coloque `bin/` e `config/` no `PATH` (ou copie-os para as pastas `test-network` conforme o fluxo Fabric Samples). Confirme:
 
 ```bash
-cd Raft/caliper-workspace
-npm install
-cd ../..
-
-cd SmartBFT/caliper-workspace
-npm install
-cd ../..
+peer version    # deve reportar 3.0.0
+orderer version
 ```
 
-Utilize uma versão do Node.js compatível com as dependências declaradas nos arquivos de configuração do projeto.
-
-### 4. Preparar o ambiente Python
-
-Crie um ambiente virtual para instalar as bibliotecas utilizadas nos scripts de análise:
+**Pin das imagens Docker:** os Compose em `*/test-network/compose/` usam `hyperledger/fabric-{peer,orderer,ca}:latest`. Para reprodução mais fiel, altere para a tag **`3.0.0`** (ou um digest fixo) **antes** de subir a rede, por exemplo:
 
 ```bash
-cd graficos_python
+# exemplo: trocar :latest por :3.0.0 nos compose usados (raft4 / bft)
+grep -R "hyperledger/fabric-.*:latest" Raft/raft_network/test-network/compose \
+  SmartBFT/smartbft_network/test-network/compose
+```
+
+Puxe as imagens pinadas (`docker pull hyperledger/fabric-peer:3.0.0`, etc.) para não depender do que `:latest` apontar no dia da execução.
+
+### 3. Material criptográfico (`network.sh`) e chaves do Caliper (`priv_sk`)
+
+O material de organizações (**não** versionado no Git) é gerado ao subir a test-network:
+
+- `./network.sh up createChannel` (Raft) ou `./network.sh up createChannel -bft` (SmartBFT) cria `organizations/`, certificados e connection profiles.
+- O script do projeto `./bash-scripts/rede.sh raft|smartbft` chama esse fluxo e ainda faz o `deployCC` do *chaincode* `basic` (Go).
+
+Os YAMLs do Caliper apontam chaves com o nome fixo **`priv_sk`**, por exemplo:
+
+- Raft: `.../org1.../msp/keystore/priv_sk` e o equivalente em Org2
+- SmartBFT: `.../org1.../msp/keystore/priv_sk`
+
+Após o `up`, o arquivo real no `keystore/` pode ter **outro nome** (hash do cryptogen/CA). Se o Caliper falhar ao carregar a identidade:
+
+```bash
+# exemplo Org1 (repita para Org2 no caso Raft)
+KS=~/TCC/Raft/raft_network/test-network/organizations/peerOrganizations/org1.example.com/users/User1@org1.example.com/msp/keystore
+ls -la "$KS"
+# se não existir priv_sk, renomeie/copie a única chave privada:
+cp "$KS"/*_sk "$KS/priv_sk"   # ou: mv "$(ls "$KS" | head -n1)" "$KS/priv_sk"
+```
+
+Faça o mesmo caminho sob `SmartBFT/smartbft_network/...` antes do benchmark SmartBFT. Alternativa: editar o `path:` nos YAMLs em `*/caliper-workspace/networks/` para o nome real do arquivo.
+
+### 4. Dependências do Caliper
+
+```bash
+cd ~/TCC/Raft/caliper-workspace && npm install && cd ~/TCC
+cd ~/TCC/SmartBFT/caliper-workspace && npm install && cd ~/TCC
+```
+
+### 5. Ambiente Python (gráficos / estatística)
+
+```bash
+cd ~/TCC/graficos_python
 python3 -m venv venv
 source venv/bin/activate
-```
-
-Instale as dependências necessárias de acordo com os imports presentes nos scripts. Caso sejam utilizadas as bibliotecas abaixo, a instalação pode ser feita com:
-
-```bash
 pip install pandas numpy matplotlib scipy beautifulsoup4
+cd ~/TCC
 ```
 
-### 5. Iniciar a rede
+Não há `requirements.txt` pinado; as versões acima bastam para regenerar a análise a partir dos artefatos publicados.
 
-Selecione o protocolo desejado:
+### 6. Subir a rede Fabric
+
+Um protocolo por vez. Exemplo para Raft (repita com `smartbft` depois, no passo 8):
 
 ```bash
 ./bash-scripts/rede.sh raft
 ```
 
-Para iniciar a rede com SmartBFT:
+`rede.sh` chama o `network.sh` da test-network (gera crypto/orgs se necessário), cria o canal e faz o `deployCC` do *chaincode* `basic` em `mychannel`. Para encerrar: `./bash-scripts/rede.sh down`.
+
+Com a rede no ar, confira o `priv_sk` (passo 3) e a rede Docker `fabric_test` antes do monitoramento.
+
+### 7. Monitoramento (cAdvisor + Prometheus + Grafana à parte)
+
+**Antes** de rodar `start-monitoring.sh`, prepare as redes Docker:
 
 ```bash
-./bash-scripts/rede.sh smartbft
+docker network create monitoring 2>/dev/null || true
+# fabric_test costuma ser criada pelo network.sh; confirme:
+docker network ls | grep -E 'fabric_test|monitoring'
 ```
 
-Para encerrar a rede:
+O script resolve `prometheus.yml` via `REPO_ROOT` e cria o volume nomeado `prometheus_data` automaticamente (override opcional: `PROMETHEUS_CONFIG` / `PROMETHEUS_VOLUME`). Tenta `docker network connect monitoring …` e `docker network connect fabric_test prometheus`. Sem `fabric_test` ativa (rede Fabric no ar), o scrape dos hosts `orderer.example.com` / peers falha.
 
-```bash
-./bash-scripts/rede.sh down
-```
-
-O script `rede.sh` automatiza etapas de criação do canal, configuração da rede e instalação do *chaincode* `basic`. Consulte o script para o detalhamento das etapas.
-
-### 6. Iniciar o monitoramento
-
-Prepare o Prometheus e inicie cAdvisor + Prometheus:
+Opcional (binário local Prometheus 2.53.0, não substitui o container do script):
 
 ```bash
 ./fabric-monitoring/install-prometheus.sh
+```
+
+Subir cAdvisor + Prometheus:
+
+```bash
 ./bash-scripts/start-monitoring.sh
 ```
 
-Portas: cAdvisor `http://localhost:8080`, Prometheus `http://localhost:9090`. O Grafana (`http://localhost:3000`, versão 13.0.2 nos experimentos) deve ser iniciado à parte; configure o *datasource* do Prometheus e os dashboards necessários.
+Portas: cAdvisor `http://localhost:8080`, Prometheus `http://localhost:9090`.
 
-### 7. Executar os benchmarks
+**Grafana 13.x (não sobe no script):** inicie separadamente a versão próxima à dos experimentos (**13.0.2**), por exemplo:
 
-Execute a matriz principal informando o protocolo:
+```bash
+docker run -d --name grafana -p 3000:3000 --restart unless-stopped grafana/grafana:13.0.2
+docker network connect monitoring grafana
+```
+
+Configure o *datasource* Prometheus (`http://prometheus:9090` na rede `monitoring`, ou `http://host.docker.internal:9090` / IP do host conforme o seu Docker) e os painéis desejados. Não há export JSON dos dashboards versionado neste repositório; para a monografia, as métricas oficiais de CPU/RAM estão nos CSVs de `caliper-relatorios/`.
+
+### 8. Executar os benchmarks (Raft, depois SmartBFT)
+
+Com a rede e o monitoramento no ar, e as chaves `priv_sk` conferidas:
 
 ```bash
 ./bash-scripts/caliper-benchmark.sh raft
-```
+./bash-scripts/rede.sh down
 
-ou:
-
-```bash
+./bash-scripts/rede.sh smartbft
+# reconfira priv_sk / redes Docker do Prometheus após o novo up
 ./bash-scripts/caliper-benchmark.sh smartbft
+./bash-scripts/rede.sh down
 ```
 
-Antes da execução, confirme os patamares de carga, o número de repetições, os parâmetros de inicialização e os diretórios de saída. Para reproduzir a metodologia da monografia, mantenha as mesmas condições experimentais para os dois protocolos.
+A matriz principal usa 2 workers, *fixed-rate*, `txNumber ≈ TPS × 300` (~300 s por patamar), 10 rodadas e reinício de rede entre operações. Scripts/YAMLs de exploração (`caliper-benchmark-saturacao.sh`, `myBenchmark*.yaml`) **não** são essa matriz.
 
-### 8. Gerar os gráficos e analisar os resultados
+### 9. Gráficos e reanálise **sem** reexecutar
 
-Ative o ambiente virtual Python:
+Os relatórios HTML/CSV e `graficos_python/estatisticas.txt` já publicados permitem regenerar tabelas e figuras **sem** Caliper:
 
 ```bash
 source graficos_python/venv/bin/activate
-```
-
-Execute os scripts de análise disponíveis:
-
-```bash
 python3 graficos_python/latencia.py
 python3 graficos_python/throughput.py
 python3 graficos_python/recursos.py
@@ -277,7 +333,13 @@ python3 graficos_python/saturacao_throughput.py
 python3 graficos_python/saturacao_latencia.py
 ```
 
-Os scripts processam os resultados experimentais (já presentes em `caliper-relatorios/` / `graficos_python/`) para apoiar a análise de vazão, latência, consumo de recursos, saturação e métricas estatísticas.
+### Limitações de reprodução
+
+- **Hardware:** a monografia usou um notebook específico (8 GB RAM, i5-1335U). Outra máquina muda contenção, TPS absolutos e latência; compare tendências e método, não bit a bit.
+- **Layout `~/TCC`:** opcional para os exemplos manuais do README; os scripts em `bash-scripts/` já resolvem o root do clone sozinhos.
+- **Imagens `:latest`** sem pin podem divergir do Fabric 3.0.0 usado em outubro/2026.
+- **Grafana** e dashboards não estão automatizados; CPU/RAM da análise estão nos artefatos versionados.
+- Latência Caliper com resolução **0,01 s** e demais limitações científicas: ver seção *Principais Resultados*.
 
 ## 🎓 Trabalho Acadêmico
 

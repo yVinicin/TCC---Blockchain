@@ -2,8 +2,13 @@
 # start-monitoring.sh — sobe o stack de monitoramento completo (Fabric 3.0)
 set -e
 
-PROMETHEUS_VOLUME="1a5830dd1af350d9464edf03b5bb316f9c5584122c5656c86563d91fe621dfd9"
-PROMETHEUS_CONFIG="/home/vinicin/TCC/fabric-monitoring/prometheus/prometheus.yml"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+
+PROMETHEUS_VOLUME="${PROMETHEUS_VOLUME:-prometheus_data}"
+PROMETHEUS_CONFIG="${PROMETHEUS_CONFIG:-$REPO_ROOT/fabric-monitoring/prometheus/prometheus.yml}"
+
+docker volume create "$PROMETHEUS_VOLUME" >/dev/null
 
 # ─────────────────────────────────────────────
 echo "==> Iniciando cAdvisor..."

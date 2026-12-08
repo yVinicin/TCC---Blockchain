@@ -2,8 +2,11 @@
 
 set -e
 
-RAFT_DIR=~/TCC/Raft/raft_network/test-network/
-SMARTBFT_DIR=~/TCC/SmartBFT/smartbft_network/test-network/
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+
+RAFT_DIR="$REPO_ROOT/Raft/raft_network/test-network/"
+SMARTBFT_DIR="$REPO_ROOT/SmartBFT/smartbft_network/test-network/"
 
 case "$1" in
 
